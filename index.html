@@ -1433,10 +1433,12 @@ async function drawRapor(doc, siswa, jurnalList, range, nomor, waliKelas, namaKe
   const nilaiAkhir = countK>0 ? totalNilai/countK : 0;
   const predAkhir = hitungPredikat(nilaiAkhir);
   const adaData = jurnalList.length > 0;
-  const periodeText = (range && range.start && range.end) ? formatTanggalSingkat(range.start)+' s.d. '+formatTanggalSingkat(range.end) : '-';
+  // Revisi 11.3: bulan jangan disingkat di hasil cetak (pakai nama bulan
+  // lengkap, mis. "3 Desember 2026", bukan "3 Des 2026").
+  const periodeText = (range && range.start && range.end) ? formatTanggalIndo(range.start)+' s.d. '+formatTanggalIndo(range.end) : '-';
   const _now = new Date();
   const _isoHariIni = _now.getFullYear()+'-'+String(_now.getMonth()+1).padStart(2,'0')+'-'+String(_now.getDate()).padStart(2,'0');
-  const tanggalHariIni = 'Tangerang, ' + formatTanggalSingkat(_isoHariIni);
+  const tanggalHariIni = 'Tangerang, ' + formatTanggalIndo(_isoHariIni);
 
   const terkuat = tabelData.reduce((max,d)=> (parseFloat(d[5])>parseFloat(max[5])?d:max), tabelData[0]);
   const catatan = adaData ? `Ananda ${escapeHtml(siswa.nama_lengkap||siswa.nama)} telah mengisi jurnal sebanyak ${jurnalList.length} hari. Kebiasaan yang paling kuat adalah ${escapeHtml(terkuat?.[1]||'-')}. ${keteranganPredikat(predAkhir)} setiap hari.` : 'Belum tersedia data jurnal pada periode yang dipilih.';
