@@ -758,6 +758,7 @@ html[data-theme="light"] .habit-title{color:#0f172a;}
       <div class="actions" style="margin-top:24px;">
         <button class="clear-button" type="button" id="btnKembaliDariCetak">Kembali ke Monitoring</button>
         <button class="clear-button" type="button" id="btnKembaliKeFormulirDariCetak">← Kembali ke Formulir</button>
+        <button class="submit-button" id="btnMuatCetak" type="button"><span>Muat Data</span></button>
         <button class="submit-button" id="btnCetakSemua" type="button" style="background:linear-gradient(135deg,#10B981,#059669);"><i class="fa-solid fa-print"></i> Cetak Semua Rapor</button>
         <button class="clear-button" id="btnExportExcel" type="button"><i class="fa-solid fa-file-excel"></i> Export Excel</button>
       </div>
@@ -1186,9 +1187,42 @@ byId('btnExportExcel').addEventListener('click',()=>{
   const a=document.createElement('a');a.href=url;a.download='monitoring-kelas-'+state.kelas+'.csv';document.body.appendChild(a);a.click();document.body.removeChild(a);URL.revokeObjectURL(url);
 });
 
+/* Ambil SEMUA entri jurnal kelas ini pada rentang tanggal.
+   Revisi 11.2 — penyebab data cetak tidak lengkap: query lama tidak
+   memfilter NISN (menarik entri SEMUA kelas) dan tanpa limit, sehingga
+   server Supabase memotong hasil di 1000 baris — limit eksplisit pun
+   ikut terpotong di 1000. Periode 1 Okt–5 Des 2026 totalnya 4263 entri,
+   jadi yang kebaca cuma ~23% (per siswa hanya 2–4 dari 10+ isian).
+   Perbaikan: filter hanya NISN kelas ini + ambil per halaman 1000
+   baris sampai habis, jadi rentang sepanjang apa pun tetap lengkap.
+   Urutkan juga by id supaya urutan antar halaman stabil (banyak
+   entri bertanggal sama — tanpa ini baris bisa terlewat/duplikat). */
+async function muatJurnalKelas(range, kolom){
+  const nisnList=(state.siswa||[]).map(s=>s.nisn);
+  const semua=[];
+  const perHalaman=1000;
+  let dari=0;
+  for(;;){
+    const { data, error } = await _sb.from('jurnal_harian')
+      .select(kolom)
+      .in('nisn', nisnList)
+      .gte('tanggal_jurnal', range.start).lte('tanggal_jurnal', range.end)
+      .order('tanggal_jurnal', {ascending:true})
+      .order('id', {ascending:true})
+      .range(dari, dari+perHalaman-1);
+    if(error) throw error;
+    const rows=data||[];
+    semua.push(...rows);
+    if(rows.length<perHalaman) break;
+    dari+=perHalaman;
+  }
+  return semua;
+}
+
 /* Daftar siswa untuk cetak per siswa (view Cetak): status dihitung per rentang tanggal cetak. */
 async function muatDaftarCetak(){
   const tbody=byId('tabelCetakSiswa');
+  const btnMuat=byId('btnMuatCetak');
   let range;
   try { range=bacaTanggalCetak(); }
   catch(e){
@@ -1198,6 +1232,7 @@ async function muatDaftarCetak(){
     return;
   }
   byId('daftarCetakInfo').textContent='Memuat daftar siswa...';
+  if(btnMuat){ btnMuat.disabled=true; btnMuat.textContent='Memuat...'; }
   try {
     const { data: siswaList, error: errSiswa } = await _sb
       .from('siswa')
@@ -1205,12 +1240,7 @@ async function muatDaftarCetak(){
       .eq('kelas', state.kelas)
       .order('nisn');
     if (errSiswa) throw errSiswa;
-    const { data: jurnalList, error: errJurnal } = await _sb
-      .from('jurnal_harian')
-      .select('nisn, tanggal_jurnal, bangun_pagi, beribadah, berolahraga, makan_sehat, gemar_belajar, bermasyarakat, tidur_cepat, jumlah_a, jumlah_b, jumlah_c')
-      .gte('tanggal_jurnal', range.start)
-      .lte('tanggal_jurnal', range.end);
-    if (errJurnal) throw errJurnal;
+    const jurnalList = await muatJurnalKelas(range, 'nisn, tanggal_jurnal, bangun_pagi, beribadah, berolahraga, makan_sehat, gemar_belajar, bermasyarakat, tidur_cepat, jumlah_a, jumlah_b, jumlah_c');
     const byNisn = {};
     (jurnalList || []).forEach(j => { (byNisn[j.nisn] = byNisn[j.nisn] || []).push(j); });
     tbody.innerHTML = '';
@@ -1222,7 +1252,7 @@ async function muatDaftarCetak(){
       const tdNisn = document.createElement('td'); tdNisn.className = 'nisn'; tdNisn.textContent = s.nisn;
       const tdNama = document.createElement('td'); tdNama.className = 'nama'; tdNama.textContent = s.nama_lengkap || s.nama;
       const tdStatus = document.createElement('td'); tdStatus.className = 'sudah ' + (sudah ? 'yes' : 'no');
-      tdStatus.textContent = sudah ? 'Sudah' : 'Belum';
+      tdStatus.textContent = sudah ? 'Sudah (' + journals.length + ' entri)' : 'Belum';
       const tdAksi = document.createElement('td'); tdAksi.className = 'td-aksi';
       const btnCetak = document.createElement('button');
       btnCetak.className = 'btn-mini'; btnCetak.textContent = 'Cetak';
@@ -1233,11 +1263,13 @@ async function muatDaftarCetak(){
       tbody.appendChild(tr);
     });
     byId('tabelCetak').style.display = (siswaList && siswaList.length) ? 'table' : 'none';
-    byId('daftarCetakInfo').textContent = 'Periode ' + formatTanggalIndo(range.start) + ' s.d. ' + formatTanggalIndo(range.end) + ' — ' + (siswaList || []).length + ' siswa.';
+    byId('daftarCetakInfo').textContent = 'Periode ' + formatTanggalIndo(range.start) + ' s.d. ' + formatTanggalIndo(range.end) + ' — ' + (siswaList || []).length + ' siswa • ' + (jurnalList || []).length + ' entri dimuat.';
   } catch (e) {
     byId('daftarCetakInfo').textContent = (e && e.message) || 'Gagal memuat daftar cetak.';
   }
+  if(btnMuat){ btnMuat.disabled=false; btnMuat.textContent='Muat Data'; }
 }
+byId('btnMuatCetak').addEventListener('click',muatDaftarCetak);
 ['tglAwalCetak','tglAkhirCetak'].forEach(id=>{
   byId(id).addEventListener('change',()=>{
     if (views.cetak.style.display !== 'none') muatDaftarCetak();
@@ -1767,12 +1799,7 @@ byId('btnCetakSemua').addEventListener('click', async () => {
       .order('nisn');
     if (errSiswa) throw errSiswa;
 
-    const { data: jurnalList, error: errJurnal } = await _sb
-      .from('jurnal_harian')
-      .select('*')
-      .gte('tanggal_jurnal', range.start)
-      .lte('tanggal_jurnal', range.end);
-    if (errJurnal) throw errJurnal;
+    const jurnalList = await muatJurnalKelas(range, '*');
 
     const byNisn = {};
     (jurnalList || []).forEach(j => { (byNisn[j.nisn] = byNisn[j.nisn] || []).push(j); });
@@ -1792,7 +1819,7 @@ byId('btnCetakSemua').addEventListener('click', async () => {
     for (let i = 0; i < daftar.length; i++) {
       bagian.push(await drawRapor(null, daftar[i].siswa, daftar[i].jurnalList, range, i + 1, state.namaWali || '-', state.namaKepala || '-'));
     }
-    const ringkasan = `<p style="text-align:center;color:var(--muted);">Kelas <strong style="color:var(--text);">${escapeHtml(state.kelas)}</strong> &middot; Periode <strong style="color:var(--text);">${formatTanggalIndo(range.start)} s.d. ${formatTanggalIndo(range.end)}</strong> &middot; ${daftar.length} siswa memiliki data jurnal.</p>`;
+    const ringkasan = `<p style="text-align:center;color:var(--muted);">Kelas <strong style="color:var(--text);">${escapeHtml(state.kelas)}</strong> &middot; Periode <strong style="color:var(--text);">${formatTanggalIndo(range.start)} s.d. ${formatTanggalIndo(range.end)}</strong> &middot; ${daftar.length} siswa memiliki data jurnal &middot; ${jurnalList.length} entri.</p>`;
     const html = ringkasan + bagian.map(h => '<div style="margin-bottom:24px;">' + h + '</div>').join('');
     tampilkanPreview('Pratinjau Cetak Semua — Kelas ' + state.kelas, html, 'Ya, Cetak',
       () => unduhPdfSemua(daftar, range));
